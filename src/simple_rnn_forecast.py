@@ -107,9 +107,23 @@ def make_windows(series: np.ndarray, window: int) -> Tuple[np.ndarray, np.ndarra
     -----
     Keras RNN layers expect inputs shaped as (batch, time, features).
     Here features=1 because the time series is univariate.
-    """
-    raise NotImplementedError
 
+    """
+    X_list = []
+    y_list = []
+
+    for t in range(window, len(series)):
+        X_list.append(series[t-window:t])
+        y_list.append(series[t])
+
+    # convert to numpy and reshape
+    X = np.array(X_list)  # shape (N, window)
+    y = np.array(y_list)  # shape (N,)
+
+    X = X.reshape(-1, window, 1)
+    y = y.reshape(-1, 1)
+
+    return X, y
 
 def time_split(
     X: np.ndarray,
@@ -148,7 +162,23 @@ def time_split(
     - Do NOT shuffle.
     - The split is performed on already-windowed samples.
     """
-    raise NotImplementedError
+    N = len(X)
+    train_end = int(N*train_frac)
+    val_end = int(N*(train_frac+val_frac))
+
+    if not (0 < train_frac < 1) or not (0 < val_frac < 1):
+        raise ValueError("Fractions must be between 0 and 1")
+    if train_frac + val_frac >= 1:
+        raise ValueError("train_frac + val_frac must be less than 1")
+
+    if train_end == 0 or val_end == train_end or val_end == N:
+        raise ValueError("One or more splits are empty")
+
+    X_train, y_train = X[:train_end], y[:train_end]
+    X_val, y_val = X[train_end:val_end], y[train_end:val_end]
+    X_test, y_test = X[val_end:], y[val_end:]
+
+    return (X_train, y_train), (X_val, y_val), (X_test, y_test)
 
 
 def build_model(
@@ -186,7 +216,20 @@ def build_model(
     -----
     You may change the architecture slightly, but keep I/O shapes the same.
     """
-    raise NotImplementedError
+    model = tf.keras.Sequential([
+        tf.keras.layers.LSTM(n_units, input_shape=(window, 1)),
+        tf.keras.layers.Dropout(dropout),
+        tf.keras.layers.Dense(dense_units, activation='relu'),
+        tf.keras.layers.Dense(1)
+    ])
+    
+    model.compile(
+        optimizer=tf.keras.optimizers.Adam(learning_rate=learning_rate),
+        loss='mse',
+        metrics=['mae']
+    )
+    
+    return model
 
 
 def train_model(
@@ -245,7 +288,27 @@ def train_model(
     - Prefer using EarlyStopping (optional) to reduce overfitting.
     - Keep the function deterministic as much as possible.
     """
-    raise NotImplementedError
+    tf.keras.utils.set_random_seed(seed)
+    
+    X, y = make_windows(series, window)
+    (X_train, y_train), (X_val, y_val), (X_test, y_test) = time_split(X, y, train_frac, val_frac)
+    
+    model = build_model(window)
+    
+    early_stopping = tf.keras.callbacks.EarlyStopping(
+        monitor='val_loss', patience=5, restore_best_weights=True
+    )
+    
+    history = model.fit(
+        X_train, y_train,
+        validation_data=(X_val, y_val),
+        epochs=epochs,
+        batch_size=batch_size,
+        callbacks=[early_stopping],
+        verbose=verbose
+    )
+    
+    return model, X_test, y_test, history
 
 
 # ----------------------------
